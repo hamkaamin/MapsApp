@@ -1,0 +1,27 @@
+import axios from 'axios';
+
+const BASE_URL = 'http://192.168.18.42:3000';
+
+const api = axios.create({ baseURL: BASE_URL, timeout: 10000, headers: { 'Content-Type': 'application/json' } });
+
+export const apiService = {
+  getHealth: async (): Promise<any> => {
+    try { const response = await api.get('/health'); return response.data; } catch (error: any) { throw new Error(`Health check failed: ${error.message}`); }
+  },
+  getPlaceDetails: async (placeId: string): Promise<any> => {
+    try { const response = await api.get('/api/places/details', { params: { placeId } }); return response.data; } catch (error: any) { throw new Error(`Failed to get place details: ${error.message}`); }
+  },
+  getNearbyPlaces: async (latitude: number, longitude: number, radius = 1000, type = 'restaurant'): Promise<any> => {
+    try { const response = await api.get('/api/places/nearby', { params: { latitude, longitude, radius, type } }); return response.data; } catch (error: any) { throw new Error(`Failed to get nearby places: ${error.message}`); }
+  },
+  saveFavorite: async (favoriteData: any): Promise<any> => {
+    try { const response = await api.post('/api/favorites', favoriteData); return response.data; } catch (error: any) { throw new Error(`Failed to save favorite: ${error.message}`); }
+  },
+  getFavorites: async (): Promise<any> => {
+    try { const response = await api.get('/api/favorites'); return response.data; } catch (error: any) { throw new Error(`Failed to get favorites: ${error.message}`); }
+  },
+};
+
+export default api;
+
+
