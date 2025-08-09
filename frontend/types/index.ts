@@ -40,4 +40,16 @@ export interface SocialLink {
   addedAt: string;
 }
 
+export interface Filters {
+  category: 'restaurant' | 'cafe' | 'bakery';
+  minRating: number;
+  maxDistanceMeters: number;
+  sortBy: 'distance' | 'rating' | 'score';
+}
+
+export interface ScoredPlace extends Place {
+  distanceMeters: number;
+  score: number;
+}
+
 

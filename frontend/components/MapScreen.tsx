@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useRef, useContext } from 'react';
+import React, { useState, useEffect, useRef, useContext, useMemo } from 'react';
 import { StyleSheet, View, Text, Alert, ActivityIndicator, TouchableOpacity } from 'react-native';
-import MapView, { Marker, Callout, PROVIDER_GOOGLE, LatLng, MapPressEvent, Region } from 'react-native-maps';
+import MapView, { Marker, Callout, PROVIDER_GOOGLE, LatLng, Region, LongPressEvent } from 'react-native-maps';
 import * as Location from 'expo-location';
 import { Ionicons } from '@expo/vector-icons';
 import { apiService } from '../services/api';
@@ -8,7 +8,8 @@ import { FavoritesContext } from '../context/favorites-context';
 import PlaceDetailsModal from './PlaceDetailsModal';
 import FavoritesListModal from './FavoritesListModal';
 import OpenLinkModal from './OpenLinkModal';
-import type { Place } from '../types';
+import FiltersModal from './FiltersModal';
+import type { Place, Filters, ScoredPlace } from '../types';
 
 export default function MapScreen(): React.JSX.Element {
   const { items: favoriteItems, addFavorite, removeFavorite, isFavorite } = useContext(FavoritesContext);
@@ -27,6 +28,8 @@ export default function MapScreen(): React.JSX.Element {
   const [favoritesVisible, setFavoritesVisible] = useState(false);
   const [openLinkVisible, setOpenLinkVisible] = useState(false);
   const fnbDisabled = true;
+  const [filtersVisible, setFiltersVisible] = useState(false);
+  const [filters, setFilters] = useState<Filters>({ category: 'restaurant', minRating: 0, maxDistanceMeters: 1500, sortBy: 'score' });
 
   const mapRef = useRef<MapView | null>(null);
 
@@ -67,7 +70,7 @@ export default function MapScreen(): React.JSX.Element {
       const healthResponse = await apiService.getHealth();
       console.log('Backend health:', healthResponse);
 
-      const placesResponse = await apiService.getNearbyPlaces(lat, lng);
+      const placesResponse = await apiService.getNearbyPlaces(lat, lng, filters.maxDistanceMeters, filters.category);
       console.log('Nearby places:', placesResponse);
       setNearbyPlaces((placesResponse.places || []) as Place[]);
     } catch (error: any) {
@@ -79,7 +82,7 @@ export default function MapScreen(): React.JSX.Element {
     setSelectedPoi(null);
   }
 
-  function handleMapLongPress(event: MapPressEvent) {
+  function handleMapLongPress(event: LongPressEvent) {
     const { latitude, longitude } = event.nativeEvent.coordinate;
     setDroppedPin({ latitude, longitude });
     Alert.alert('Dropped Pin', `Lat: ${latitude.toFixed(6)}, Lng: ${longitude.toFixed(6)}`, [
@@ -195,6 +198,57 @@ export default function MapScreen(): React.JSX.Element {
     }
   };
 
+  function haversineDistanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
+    const toRad = (x: number) => (x * Math.PI) / 180;
+    const R = 6371000;
+    const dLat = toRad(b.latitude - a.latitude);
+    const dLng = toRad(b.longitude - a.longitude);
+    const lat1 = toRad(a.latitude);
+    const lat2 = toRad(b.latitude);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  const filteredPlaces: ScoredPlace[] = useMemo(() => {
+    if (!region) return [];
+    const origin = { latitude: region.latitude, longitude: region.longitude };
+    const inRange = nearbyPlaces
+      .filter((p) => (filters.category ? p.type === filters.category : true))
+      .map((p) => {
+        const distanceMeters = haversineDistanceMeters(origin, { latitude: p.latitude, longitude: p.longitude });
+        return { ...p, distanceMeters, score: 0 } as ScoredPlace;
+      })
+      .filter((p) => p.distanceMeters <= filters.maxDistanceMeters)
+      .filter((p) => (filters.minRating ? (p.rating || 0) >= filters.minRating : true));
+
+    const maxDist = Math.max(1, ...inRange.map((p) => p.distanceMeters));
+    const scored = inRange.map((p) => {
+      const normDist = 1 - p.distanceMeters / maxDist; // closer -> higher
+      const normRating = Math.min(1, (p.rating || 0) / 5);
+      const normPopularity = Math.min(1, (p.totalRatings || 0) / 1000);
+      const score = 0.5 * normRating + 0.35 * normDist + 0.15 * normPopularity;
+      return { ...p, score } as ScoredPlace;
+    });
+
+    const sorted = [...scored].sort((a, b) => {
+      if (filters.sortBy === 'distance') return a.distanceMeters - b.distanceMeters;
+      if (filters.sortBy === 'rating') return (b.rating || 0) - (a.rating || 0);
+      return b.score - a.score;
+    });
+
+    return sorted;
+  }, [nearbyPlaces, region, filters]);
+
+  async function refreshNearby() {
+    if (!region) return;
+    try {
+      const resp = await apiService.getNearbyPlaces(region.latitude, region.longitude, filters.maxDistanceMeters, filters.category);
+      setNearbyPlaces((resp.places || []) as Place[]);
+    } catch (e: any) {
+      console.log('refreshNearby failed', e?.message);
+    }
+  }
+
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
@@ -215,7 +269,7 @@ export default function MapScreen(): React.JSX.Element {
   return (
     <View style={styles.container}>
       <MapView
-        ref={(r) => (mapRef.current = r)}
+        ref={mapRef}
         style={styles.map}
         provider={PROVIDER_GOOGLE}
         initialRegion={location ?? undefined}
@@ -280,35 +334,35 @@ export default function MapScreen(): React.JSX.Element {
               </Marker>
             );
           })}
+        {/* Always render filtered markers when places are hidden to enable recommendations context */}
+        {!showPlaces && filteredPlaces.map((p) => (
+          <Marker key={`f-${p.id}`} coordinate={{ latitude: p.latitude, longitude: p.longitude }} title={p.name} description={`${(p.distanceMeters/1000).toFixed(2)} km • ${p.rating ?? 0} ⭐`} pinColor={getMarkerColor(p.type)} onPress={() => handleMarkerPress(p)} />
+        ))}
       </MapView>
 
-      <View style={styles.controlsContainer} pointerEvents="box-none">
-        {false && (
-          <TouchableOpacity style={[styles.button, (showPlaces && styles.buttonActive), fnbDisabled && styles.buttonDisabled]} onPress={fnbDisabled ? undefined : togglePlaces} disabled={fnbDisabled}>
-            <Ionicons name={showPlaces ? 'eye-off' : 'eye'} size={16} color="white" style={styles.buttonIcon} />
-            <Text style={styles.buttonText}>{showPlaces ? 'Hide' : 'Show'} FnB</Text>
+      <View style={styles.topBar} pointerEvents="box-none">
+        <View style={styles.searchBar}>
+          <TouchableOpacity style={styles.searchField} onPress={() => setOpenLinkVisible(true)} accessibilityLabel="Search or paste link">
+            <Ionicons name="search" size={16} color="#6B7280" style={{ marginRight: 8 }} />
+            <Text style={styles.searchPlaceholder}>Search Places</Text>
           </TouchableOpacity>
-        )}
-
-        <TouchableOpacity style={styles.button} onPress={handleRecenter}>
-          <Ionicons name="locate" size={16} color="white" style={styles.buttonIcon} />
-          <Text style={styles.buttonText}>Recenter</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.button} onPress={() => setFavoritesVisible(true)}>
-          <Ionicons name="heart" size={16} color="white" style={styles.buttonIcon} />
-          <Text style={styles.buttonText}>Favorites</Text>
-          {!!favoriteItems.length && (
-            <View style={styles.badge} accessibilityLabel={`${favoriteItems.length} favorites`}>
-              <Text style={styles.badgeText}>{favoriteItems.length > 99 ? '99+' : favoriteItems.length}</Text>
-            </View>
-          )}
-        </TouchableOpacity>
-
-        <TouchableOpacity style={styles.button} onPress={() => setOpenLinkVisible(true)}>
-          <Ionicons name="link" size={16} color="white" style={styles.buttonIcon} />
-          <Text style={styles.buttonText}>Open Link</Text>
-        </TouchableOpacity>
+          <TouchableOpacity style={styles.iconPill} onPress={() => setFiltersVisible(true)} accessibilityLabel="Open filters">
+            <Ionicons name="options" size={18} color="#111827" />
+          </TouchableOpacity>
+        </View>
+        <View style={styles.rightButtons}>
+          <TouchableOpacity style={styles.circleBtn} onPress={() => setFavoritesVisible(true)} accessibilityLabel="Open favorites">
+            <Ionicons name="heart" size={18} color="#EF4444" />
+            {!!favoriteItems.length && (
+              <View style={styles.badge} accessibilityLabel={`${favoriteItems.length} favorites`}>
+                <Text style={styles.badgeText}>{favoriteItems.length > 99 ? '99+' : favoriteItems.length}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.circleBtn} onPress={handleRecenter} accessibilityLabel="Recenter map">
+            <Ionicons name="locate" size={18} color="#111827" />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {region && (
@@ -366,6 +420,19 @@ export default function MapScreen(): React.JSX.Element {
           mapRef.current?.animateToRegion(next, 300);
         }}
       />
+
+      <FiltersModal
+        visible={filtersVisible}
+        initialFilters={filters}
+        onClose={() => setFiltersVisible(false)}
+        onApply={(next) => {
+          setFiltersVisible(false);
+          setFilters(next);
+          refreshNearby();
+        }}
+      />
+
+      {/* No recommendations/search standalone modal in this compact design */}
     </View>
   );
 }
@@ -377,7 +444,13 @@ const styles = StyleSheet.create({
   loadingText: { marginTop: 10, fontSize: 16, color: '#666' },
   errorContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f5f5f5', padding: 20 },
   errorText: { fontSize: 16, color: '#ff6b6b', textAlign: 'center' },
-  controlsContainer: { position: 'absolute', top: 50, right: 10, backgroundColor: 'transparent' },
+  topBar: { position: 'absolute', top: 50, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  searchBar: { flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: 'white', borderRadius: 16, paddingHorizontal: 8, paddingVertical: 8, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.15, shadowRadius: 2, elevation: 3 },
+  searchField: { flex: 1, flexDirection: 'row', alignItems: 'center', backgroundColor: '#F3F4F6', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 10 },
+  searchPlaceholder: { color: '#6B7280', fontSize: 14, flex: 1 },
+  iconPill: { marginLeft: 8, backgroundColor: '#E5E7EB', paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12 },
+  rightButtons: { flexDirection: 'row', alignItems: 'center', marginLeft: 8, gap: 8 },
+  circleBtn: { width: 44, height: 44, borderRadius: 22, backgroundColor: 'white', alignItems: 'center', justifyContent: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.15, shadowRadius: 2, elevation: 3 },
   debugOverlay: { position: 'absolute', bottom: 20, left: 10, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: 'rgba(0,0,0,0.6)' },
   debugText: { color: 'white', fontSize: 12 },
   button: {

@@ -47,13 +47,15 @@ A React Native/Expo maps application for discovering and managing Food & Beverag
 ---
 
 ### 🔍 Feature 4: Search & Recommendations
-**Status: Not Started**
+**Status: 🚧 In Progress**
 
-- [ ] Create search and filter interface (category, rating, distance)
-- [ ] Implement category-based filtering (restaurant, cafe, bar, etc)
-- [ ] Implement rating-based filtering and sorting
-- [ ] Implement distance-based recommendations and filtering
-- [ ] Create recommendation algorithm combining multiple factors
+- [x] Create search and filter interface (category, rating, distance)
+- [x] Implement category-based filtering (restaurant, cafe, bakery)
+- [x] Implement rating-based filtering and sorting
+- [x] Implement distance-based recommendations and filtering
+- [x] Create recommendation algorithm combining multiple factors
+- [ ] Polish UI and animations for filter/recommendation modals
+- [ ] Add unit tests for scoring and filtering helpers
 
 **Dependencies:** Geolocation services, advanced filtering logic
 
