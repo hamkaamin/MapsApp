@@ -187,3 +187,65 @@ router.get('/places/details', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch place details', message: error.message });
   }
 });
+
+/**
+ * GET /api/places/search
+ * Text search for a place using Google Places API (Find Place from Text)
+ * Query params: query (required)
+ */
+router.get('/places/search', async (req, res) => {
+  try {
+    const { query } = req.query;
+    if (!query || String(query).trim().length === 0) {
+      return res.status(400).json({ error: 'query is required' });
+    }
+
+    const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({ error: 'Server missing GOOGLE_MAPS_API_KEY' });
+    }
+
+    const url = 'https://maps.googleapis.com/maps/api/place/findplacefromtext/json';
+    const params = {
+      input: query,
+      inputtype: 'textquery',
+      fields: [
+        'place_id',
+        'name',
+        'geometry/location',
+        'formatted_address',
+        'rating',
+        'user_ratings_total',
+        'price_level',
+        'types',
+        'opening_hours/open_now'
+      ].join(','),
+      key: apiKey,
+    };
+
+    const { data } = await axios.get(url, { params });
+    if (data.status !== 'OK' || !Array.isArray(data.candidates) || data.candidates.length === 0) {
+      return res.status(404).json({ error: 'Place not found', status: data.status });
+    }
+
+    const c = data.candidates[0];
+    const primaryType = (c.types || []).find((t) => ['restaurant', 'cafe', 'bakery'].includes(t));
+    const place = {
+      id: c.place_id,
+      name: c.name,
+      latitude: c.geometry?.location?.lat,
+      longitude: c.geometry?.location?.lng,
+      rating: c.rating || 0,
+      totalRatings: c.user_ratings_total || 0,
+      priceLevel: c.price_level ?? null,
+      address: c.formatted_address || '',
+      isOpen: c.opening_hours?.open_now ?? null,
+      category: primaryType?.charAt(0).toUpperCase() + primaryType?.slice(1),
+      type: primaryType,
+    };
+
+    res.json({ place });
+  } catch (error) {
+    res.status(500).json({ error: 'Failed to search place', message: error.message });
+  }
+});

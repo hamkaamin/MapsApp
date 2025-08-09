@@ -7,6 +7,7 @@ import { apiService } from '../services/api';
 import { FavoritesContext } from '../context/favorites-context';
 import PlaceDetailsModal from './PlaceDetailsModal';
 import FavoritesListModal from './FavoritesListModal';
+import OpenLinkModal from './OpenLinkModal';
 import type { Place } from '../types';
 
 export default function MapScreen(): React.JSX.Element {
@@ -24,6 +25,8 @@ export default function MapScreen(): React.JSX.Element {
   const [selectedPoi, setSelectedPoi] = useState<{ coordinate: LatLng; name?: string; placeId?: string } | null>(null);
   const [isFetchingDetails, setIsFetchingDetails] = useState(false);
   const [favoritesVisible, setFavoritesVisible] = useState(false);
+  const [openLinkVisible, setOpenLinkVisible] = useState(false);
+  const fnbDisabled = true;
 
   const mapRef = useRef<MapView | null>(null);
 
@@ -97,6 +100,7 @@ export default function MapScreen(): React.JSX.Element {
   }
 
   function togglePlaces() {
+    if (fnbDisabled) return;
     setShowPlaces((v) => !v);
   }
 
@@ -279,10 +283,12 @@ export default function MapScreen(): React.JSX.Element {
       </MapView>
 
       <View style={styles.controlsContainer} pointerEvents="box-none">
-        <TouchableOpacity style={[styles.button, showPlaces && styles.buttonActive]} onPress={togglePlaces}>
-          <Ionicons name={showPlaces ? 'eye-off' : 'eye'} size={16} color="white" style={styles.buttonIcon} />
-          <Text style={styles.buttonText}>{showPlaces ? 'Hide' : 'Show'} FnB</Text>
-        </TouchableOpacity>
+        {false && (
+          <TouchableOpacity style={[styles.button, (showPlaces && styles.buttonActive), fnbDisabled && styles.buttonDisabled]} onPress={fnbDisabled ? undefined : togglePlaces} disabled={fnbDisabled}>
+            <Ionicons name={showPlaces ? 'eye-off' : 'eye'} size={16} color="white" style={styles.buttonIcon} />
+            <Text style={styles.buttonText}>{showPlaces ? 'Hide' : 'Show'} FnB</Text>
+          </TouchableOpacity>
+        )}
 
         <TouchableOpacity style={styles.button} onPress={handleRecenter}>
           <Ionicons name="locate" size={16} color="white" style={styles.buttonIcon} />
@@ -297,6 +303,11 @@ export default function MapScreen(): React.JSX.Element {
               <Text style={styles.badgeText}>{favoriteItems.length > 99 ? '99+' : favoriteItems.length}</Text>
             </View>
           )}
+        </TouchableOpacity>
+
+        <TouchableOpacity style={styles.button} onPress={() => setOpenLinkVisible(true)}>
+          <Ionicons name="link" size={16} color="white" style={styles.buttonIcon} />
+          <Text style={styles.buttonText}>Open Link</Text>
         </TouchableOpacity>
       </View>
 
@@ -333,6 +344,28 @@ export default function MapScreen(): React.JSX.Element {
         }}
         onRemove={(id) => removeFavorite(id)}
       />
+
+      <OpenLinkModal
+        visible={openLinkVisible}
+        onClose={() => setOpenLinkVisible(false)}
+        onResolved={(p) => {
+          setOpenLinkVisible(false);
+          setSelectedPlace({
+            id: p.id || `${p.latitude},${p.longitude}`,
+            name: p.name || 'Selected place',
+            latitude: p.latitude,
+            longitude: p.longitude,
+            rating: p.rating ?? 0,
+            address: p.address || '',
+            category: p.category || '',
+            description: p.description || '',
+          } as Place);
+          setModalVisible(true);
+          const next: Region = { latitude: p.latitude, longitude: p.longitude, latitudeDelta: 0.01, longitudeDelta: 0.01 } as Region;
+          setRegion(next);
+          mapRef.current?.animateToRegion(next, 300);
+        }}
+      />
     </View>
   );
 }
@@ -352,6 +385,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row', alignItems: 'center', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84, elevation: 5,
   },
   buttonActive: { backgroundColor: '#004499' },
+  buttonDisabled: { backgroundColor: '#93C5FD' },
   buttonIcon: { marginRight: 6 },
   buttonText: { color: 'white', fontSize: 14, fontWeight: 'bold' },
   badge: {

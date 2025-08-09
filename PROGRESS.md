@@ -25,24 +25,24 @@ A React Native/Expo maps application for discovering and managing Food & Beverag
 ---
 
 ### ⭐ Feature 2: Save Places as "Favorites" List
-**Status: Not Started**
+**Status: ✅ Completed**
 
-- [ ] Create favorites data structure and local storage implementation
-- [ ] Add favorite/unfavorite button to place details
-- [ ] Create favorites list screen to view saved places
+- [x] Create favorites data structure and local storage implementation
+- [x] Add favorite/unfavorite button to place details
+- [x] Create favorites list modal to view saved places and navigate/remove
 
-**Dependencies:** AsyncStorage or expo-secure-store for data persistence
+**Dependencies:** AsyncStorage
 
 ---
 
 ### 🔗 Feature 3: Social Media Content Integration
-**Status: Not Started**
+**Status: ✅ Completed**
 
-- [ ] Create UI for adding social media content links to places
-- [ ] Implement validation for Instagram, TikTok, and other social media URLs
-- [ ] Store and display linked content in place details
+- [x] Create UI for adding social media content links to places
+- [x] Implement validation for Instagram, TikTok, YouTube, Twitter/X, and Facebook URLs
+- [x] Store and display linked content in place details with open/remove actions
 
-**Dependencies:** URL validation library, social media API integrations (optional)
+**Dependencies:** AsyncStorage
 
 ---
 
@@ -73,7 +73,7 @@ A React Native/Expo maps application for discovering and managing Food & Beverag
 
 ---
 
-*Last Updated: $(date)*
+*Last Updated: 2025-08-09*
 *Total Features: 4*
-*Completed: 1/4*
+*Completed: 3/4*
 *In Progress: 0/4*

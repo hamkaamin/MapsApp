@@ -11,6 +11,9 @@ export const apiService = {
   getPlaceDetails: async (placeId: string): Promise<any> => {
     try { const response = await api.get('/api/places/details', { params: { placeId } }); return response.data; } catch (error: any) { throw new Error(`Failed to get place details: ${error.message}`); }
   },
+  searchPlace: async (query: string): Promise<any> => {
+    try { const response = await api.get('/api/places/search', { params: { query } }); return response.data; } catch (error: any) { throw new Error(`Failed to search place: ${error.message}`); }
+  },
   getNearbyPlaces: async (latitude: number, longitude: number, radius = 1000, type = 'restaurant'): Promise<any> => {
     try { const response = await api.get('/api/places/nearby', { params: { latitude, longitude, radius, type } }); return response.data; } catch (error: any) { throw new Error(`Failed to get nearby places: ${error.message}`); }
   },

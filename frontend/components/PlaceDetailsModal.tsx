@@ -1,9 +1,10 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, View, Text, StyleSheet, TouchableOpacity, ScrollView, Linking, Alert, Animated, PanResponder, Pressable } from 'react-native';
+import { Modal, View, Text, StyleSheet, TouchableOpacity, ScrollView, Linking, Alert, Animated, PanResponder, Pressable, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useWindowDimensions } from 'react-native';
 import { FavoritesContext } from '../context/favorites-context';
+import { SocialLinksContext } from '../context/social-links-context';
 import type { Place } from '../types';
 
 interface Props {
@@ -14,8 +15,9 @@ interface Props {
 }
 
 export default function PlaceDetailsModal({ visible, place, onClose, onAddToFavorites }: Props) {
-  if (!place) return null;
+  if (!place) return <Modal visible={visible} transparent onRequestClose={onClose}><View /> </Modal>;
   const { addFavorite, removeFavorite, isFavorite } = useContext(FavoritesContext);
+  const { getLinksForPlace, addLink, removeLink } = useContext(SocialLinksContext);
 
   const { height: screenHeight } = useWindowDimensions();
   const HALF_HEIGHT = Math.round(screenHeight * 0.45);
@@ -90,6 +92,15 @@ export default function PlaceDetailsModal({ visible, place, onClose, onAddToFavo
     <Text key={i} style={[styles.priceSymbol, { color: i < level ? '#4CAF50' : '#E0E0E0' } ]}>$</Text>
   ));
 
+  const [socialUrl, setSocialUrl] = useState('');
+  const socialLinks = getLinksForPlace(place.id);
+
+  function handleAddSocial() {
+    if (!socialUrl.trim()) return;
+    addLink({ placeId: place.id, url: socialUrl.trim() });
+    setSocialUrl('');
+  }
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <Pressable style={styles.backdrop} onPress={onClose} />
@@ -139,6 +150,59 @@ export default function PlaceDetailsModal({ visible, place, onClose, onAddToFavo
               </TouchableOpacity>
             </View>
           </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Social Content</Text>
+            {socialLinks.length ? (
+              <View style={{ gap: 10 }}>
+                {socialLinks.map(link => (
+                  <View key={link.id} style={styles.socialRow}>
+                    <View style={styles.socialIconBubble}>
+                      <Ionicons
+                        name={
+                          link.platform === 'instagram' ? 'logo-instagram' :
+                          link.platform === 'tiktok' ? 'logo-tiktok' :
+                          link.platform === 'youtube' ? 'logo-youtube' :
+                          link.platform === 'twitter' ? 'logo-twitter' :
+                          link.platform === 'facebook' ? 'logo-facebook' : 'link'
+                        }
+                        size={18}
+                        color="#fff"
+                      />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.socialUrl} numberOfLines={1}>{link.url}</Text>
+                      <Text style={styles.socialMeta}>{new Date(link.addedAt).toLocaleDateString()}</Text>
+                    </View>
+                    <TouchableOpacity style={[styles.smallIconBtn, { backgroundColor: '#2563EB' }]} onPress={() => Linking.openURL(link.url)}>
+                      <Ionicons name="open" size={16} color="#fff" />
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.smallIconBtn, { backgroundColor: '#EF4444' }]} onPress={() => removeLink(link.id)}>
+                      <Ionicons name="trash" size={16} color="#fff" />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <Text style={styles.emptySocial}>No social links yet</Text>
+            )}
+
+            <View style={styles.addSocialRow}>
+              <Ionicons name="link-outline" size={18} color="#666" />
+              <TextInput
+                style={styles.socialInput}
+                placeholder="Paste Instagram/TikTok/YouTube/Twitter/Facebook URL"
+                value={socialUrl}
+                onChangeText={setSocialUrl}
+                keyboardType="url"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <TouchableOpacity style={styles.addBtn} onPress={handleAddSocial}>
+                <Text style={styles.addBtnText}>Add</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
         </ScrollView>
       </Animated.View>
     </Modal>
@@ -171,6 +235,16 @@ const styles = StyleSheet.create({
   buttonText: { color: 'white', fontSize: 16, fontWeight: '600' },
   expandButton: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 8 },
   expandText: { color: '#666', fontSize: 14, fontWeight: '500' },
+  socialRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  socialIconBubble: { width: 28, height: 28, borderRadius: 14, backgroundColor: '#111827', alignItems: 'center', justifyContent: 'center' },
+  socialUrl: { fontSize: 13, color: '#111' },
+  socialMeta: { fontSize: 11, color: '#6B7280' },
+  emptySocial: { color: '#6B7280' },
+  addSocialRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  socialInput: { flex: 1, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 14 },
+  addBtn: { backgroundColor: '#10B981', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
+  addBtnText: { color: '#fff', fontWeight: '700' },
+  smallIconBtn: { padding: 8, borderRadius: 8 },
 });
 
 

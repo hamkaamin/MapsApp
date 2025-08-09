@@ -30,4 +30,14 @@ export interface Favorite extends Coordinates {
   rating?: number;
 }
 
+export interface SocialLink {
+  id: string;
+  placeId: string;
+  url: string;
+  platform: 'instagram' | 'tiktok' | 'youtube' | 'twitter' | 'facebook' | 'other';
+  title?: string;
+  thumbnailUrl?: string;
+  addedAt: string;
+}
+
 
