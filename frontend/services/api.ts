@@ -11,11 +11,19 @@ export const apiService = {
   getPlaceDetails: async (placeId: string): Promise<any> => {
     try { const response = await api.get('/api/places/details', { params: { placeId } }); return response.data; } catch (error: any) { throw new Error(`Failed to get place details: ${error.message}`); }
   },
-  searchPlace: async (query: string): Promise<any> => {
-    try { const response = await api.get('/api/places/search', { params: { query } }); return response.data; } catch (error: any) { throw new Error(`Failed to search place: ${error.message}`); }
+  searchPlace: async (query: string, opts?: { latitude?: number; longitude?: number; radius?: number }): Promise<any> => {
+    try {
+      const response = await api.get('/api/places/search', { params: { query, ...opts } });
+      return response.data;
+    } catch (error: any) { throw new Error(`Failed to search place: ${error.message}`); }
   },
-  getNearbyPlaces: async (latitude: number, longitude: number, radius = 1000, type = 'restaurant'): Promise<any> => {
-    try { const response = await api.get('/api/places/nearby', { params: { latitude, longitude, radius, type } }); return response.data; } catch (error: any) { throw new Error(`Failed to get nearby places: ${error.message}`); }
+  getNearbyPlaces: async (latitude: number, longitude: number, radius = 1000, type?: string): Promise<any> => {
+    try {
+      const params: any = { latitude, longitude, radius };
+      if (type) params.type = type;
+      const response = await api.get('/api/places/nearby', { params });
+      return response.data;
+    } catch (error: any) { throw new Error(`Failed to get nearby places: ${error.message}`); }
   },
   saveFavorite: async (favoriteData: any): Promise<any> => {
     try { const response = await api.post('/api/favorites', favoriteData); return response.data; } catch (error: any) { throw new Error(`Failed to save favorite: ${error.message}`); }

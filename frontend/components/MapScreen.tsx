@@ -7,7 +7,7 @@ import { apiService } from '../services/api';
 import { FavoritesContext } from '../context/favorites-context';
 import PlaceDetailsModal from './PlaceDetailsModal';
 import FavoritesListModal from './FavoritesListModal';
-import OpenLinkModal from './OpenLinkModal';
+import SearchModal from './SearchModal';
 import FiltersModal from './FiltersModal';
 import type { Place, Filters, ScoredPlace } from '../types';
 
@@ -26,10 +26,11 @@ export default function MapScreen(): React.JSX.Element {
   const [selectedPoi, setSelectedPoi] = useState<{ coordinate: LatLng; name?: string; placeId?: string } | null>(null);
   const [isFetchingDetails, setIsFetchingDetails] = useState(false);
   const [favoritesVisible, setFavoritesVisible] = useState(false);
-  const [openLinkVisible, setOpenLinkVisible] = useState(false);
+  const [searchVisible, setSearchVisible] = useState(false);
   const fnbDisabled = true;
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [filters, setFilters] = useState<Filters>({ category: 'restaurant', minRating: 0, maxDistanceMeters: 1500, sortBy: 'score' });
+  const [hasAppliedFilters, setHasAppliedFilters] = useState(false);
 
   const mapRef = useRef<MapView | null>(null);
 
@@ -70,7 +71,8 @@ export default function MapScreen(): React.JSX.Element {
       const healthResponse = await apiService.getHealth();
       console.log('Backend health:', healthResponse);
 
-      const placesResponse = await apiService.getNearbyPlaces(lat, lng, filters.maxDistanceMeters, filters.category);
+      const initialType = hasAppliedFilters ? filters.category : undefined;
+      const placesResponse = await apiService.getNearbyPlaces(lat, lng, filters.maxDistanceMeters, initialType);
       console.log('Nearby places:', placesResponse);
       setNearbyPlaces((placesResponse.places || []) as Place[]);
     } catch (error: any) {
@@ -212,14 +214,17 @@ export default function MapScreen(): React.JSX.Element {
   const filteredPlaces: ScoredPlace[] = useMemo(() => {
     if (!region) return [];
     const origin = { latitude: region.latitude, longitude: region.longitude };
-    const inRange = nearbyPlaces
-      .filter((p) => (filters.category ? p.type === filters.category : true))
+    const inRangeBase = nearbyPlaces.map((p) => {
+      const distanceMeters = haversineDistanceMeters(origin, { latitude: p.latitude, longitude: p.longitude });
+      return { ...p, distanceMeters, score: 0 } as ScoredPlace;
+    });
+
+    const inRange = (hasAppliedFilters ? inRangeBase.filter((p) => (filters.category ? p.type === filters.category : true)) : inRangeBase)
       .map((p) => {
-        const distanceMeters = haversineDistanceMeters(origin, { latitude: p.latitude, longitude: p.longitude });
-        return { ...p, distanceMeters, score: 0 } as ScoredPlace;
+        return { ...p } as ScoredPlace;
       })
-      .filter((p) => p.distanceMeters <= filters.maxDistanceMeters)
-      .filter((p) => (filters.minRating ? (p.rating || 0) >= filters.minRating : true));
+      .filter((p) => p.distanceMeters <= (hasAppliedFilters ? filters.maxDistanceMeters : Infinity))
+      .filter((p) => (hasAppliedFilters && filters.minRating ? (p.rating || 0) >= filters.minRating : true));
 
     const maxDist = Math.max(1, ...inRange.map((p) => p.distanceMeters));
     const scored = inRange.map((p) => {
@@ -231,6 +236,7 @@ export default function MapScreen(): React.JSX.Element {
     });
 
     const sorted = [...scored].sort((a, b) => {
+      if (!hasAppliedFilters) return a.distanceMeters - b.distanceMeters; // default by proximity on first load
       if (filters.sortBy === 'distance') return a.distanceMeters - b.distanceMeters;
       if (filters.sortBy === 'rating') return (b.rating || 0) - (a.rating || 0);
       return b.score - a.score;
@@ -334,15 +340,24 @@ export default function MapScreen(): React.JSX.Element {
               </Marker>
             );
           })}
-        {/* Always render filtered markers when places are hidden to enable recommendations context */}
+        {/* Render filtered markers as category-colored nodes (no red pin) */}
         {!showPlaces && filteredPlaces.map((p) => (
-          <Marker key={`f-${p.id}`} coordinate={{ latitude: p.latitude, longitude: p.longitude }} title={p.name} description={`${(p.distanceMeters/1000).toFixed(2)} km • ${p.rating ?? 0} ⭐`} pinColor={getMarkerColor(p.type)} onPress={() => handleMarkerPress(p)} />
+          <Marker
+            key={`f-${p.id}`}
+            coordinate={{ latitude: p.latitude, longitude: p.longitude }}
+            title={p.name}
+            description={`${(p.distanceMeters/1000).toFixed(2)} km • ${p.rating ?? 0} ⭐`}
+            onPress={() => handleMarkerPress(p)}
+            tracksViewChanges={false}
+          >
+            <View style={[styles.filterNode, { backgroundColor: getMarkerColor(p.type) }]} />
+          </Marker>
         ))}
       </MapView>
 
       <View style={styles.topBar} pointerEvents="box-none">
         <View style={styles.searchBar}>
-          <TouchableOpacity style={styles.searchField} onPress={() => setOpenLinkVisible(true)} accessibilityLabel="Search or paste link">
+          <TouchableOpacity style={styles.searchField} onPress={() => setSearchVisible(true)} accessibilityLabel="Search places">
             <Ionicons name="search" size={16} color="#6B7280" style={{ marginRight: 8 }} />
             <Text style={styles.searchPlaceholder}>Search Places</Text>
           </TouchableOpacity>
@@ -399,12 +414,15 @@ export default function MapScreen(): React.JSX.Element {
         onRemove={(id) => removeFavorite(id)}
       />
 
-      <OpenLinkModal
-        visible={openLinkVisible}
-        onClose={() => setOpenLinkVisible(false)}
+      <SearchModal
+        visible={searchVisible}
+        region={region ?? location}
+        filters={filters}
+        hasAppliedFilters={hasAppliedFilters}
+        onClose={() => setSearchVisible(false)}
         onResolved={(p) => {
-          setOpenLinkVisible(false);
-          setSelectedPlace({
+          setSearchVisible(false);
+          const place: Place = {
             id: p.id || `${p.latitude},${p.longitude}`,
             name: p.name || 'Selected place',
             latitude: p.latitude,
@@ -413,13 +431,17 @@ export default function MapScreen(): React.JSX.Element {
             address: p.address || '',
             category: p.category || '',
             description: p.description || '',
-          } as Place);
+            type: p.type,
+          } as Place;
+          setSelectedPlace(place);
           setModalVisible(true);
           const next: Region = { latitude: p.latitude, longitude: p.longitude, latitudeDelta: 0.01, longitudeDelta: 0.01 } as Region;
           setRegion(next);
           mapRef.current?.animateToRegion(next, 300);
         }}
       />
+
+      {/* If you want a dedicated search with suggestions, you can also show SearchModal instead of OpenLinkModal */}
 
       <FiltersModal
         visible={filtersVisible}
@@ -428,6 +450,7 @@ export default function MapScreen(): React.JSX.Element {
         onApply={(next) => {
           setFiltersVisible(false);
           setFilters(next);
+          setHasAppliedFilters(true);
           refreshNearby();
         }}
       />
@@ -477,6 +500,18 @@ const styles = StyleSheet.create({
   customMarker: {
     width: 40, height: 40, borderRadius: 20, justifyContent: 'center', alignItems: 'center', borderWidth: 3, borderColor: 'white',
     shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84, elevation: 5,
+  },
+  filterNode: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 2,
+    borderColor: 'white',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.15,
+    shadowRadius: 2,
+    elevation: 3,
   },
 });
 

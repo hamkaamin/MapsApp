@@ -5,7 +5,7 @@ const router = express.Router();
 // Get nearby places
 router.get('/places/nearby', async (req, res) => {
   try {
-    const { latitude, longitude, radius = 1000, type = 'restaurant' } = req.query;
+    const { latitude, longitude, radius = 1000, type } = req.query;
 
     if (!latitude || !longitude) {
       return res.status(400).json({ error: 'Latitude and longitude are required' });
@@ -19,9 +19,9 @@ router.get('/places/nearby', async (req, res) => {
     const params = {
       location: `${latitude},${longitude}`,
       radius,
-      type,
       key: apiKey,
     };
+    if (type) params.type = type;
 
     const url = 'https://maps.googleapis.com/maps/api/place/nearbysearch/json';
     const { data } = await axios.get(url, { params });
@@ -195,7 +195,7 @@ router.get('/places/details', async (req, res) => {
  */
 router.get('/places/search', async (req, res) => {
   try {
-    const { query } = req.query;
+    const { query, latitude, longitude, radius } = req.query;
     if (!query || String(query).trim().length === 0) {
       return res.status(400).json({ error: 'query is required' });
     }
@@ -223,28 +223,36 @@ router.get('/places/search', async (req, res) => {
       key: apiKey,
     };
 
-    const { data } = await axios.get(url, { params });
-    if (data.status !== 'OK' || !Array.isArray(data.candidates) || data.candidates.length === 0) {
-      return res.status(404).json({ error: 'Place not found', status: data.status });
+    // Bias results toward user's area if provided
+    if (latitude && longitude) {
+      const rad = Number(radius) || 5000; // meters
+      params.locationbias = `circle:${Math.max(100, Math.min(50000, rad))}@${latitude},${longitude}`;
     }
 
-    const c = data.candidates[0];
-    const primaryType = (c.types || []).find((t) => ['restaurant', 'cafe', 'bakery'].includes(t));
-    const place = {
-      id: c.place_id,
-      name: c.name,
-      latitude: c.geometry?.location?.lat,
-      longitude: c.geometry?.location?.lng,
-      rating: c.rating || 0,
-      totalRatings: c.user_ratings_total || 0,
-      priceLevel: c.price_level ?? null,
-      address: c.formatted_address || '',
-      isOpen: c.opening_hours?.open_now ?? null,
-      category: primaryType?.charAt(0).toUpperCase() + primaryType?.slice(1),
-      type: primaryType,
-    };
+    const { data } = await axios.get(url, { params });
+    if (data.status !== 'OK' || !Array.isArray(data.candidates)) {
+      return res.status(200).json({ places: [], count: 0, status: data.status });
+    }
 
-    res.json({ place });
+    const places = data.candidates.map((c) => {
+      const primaryType = (c.types || []).find((t) => ['restaurant', 'cafe', 'bakery'].includes(t));
+      return {
+        id: c.place_id,
+        name: c.name,
+        latitude: c.geometry?.location?.lat,
+        longitude: c.geometry?.location?.lng,
+        rating: c.rating || 0,
+        totalRatings: c.user_ratings_total || 0,
+        priceLevel: c.price_level ?? null,
+        address: c.formatted_address || '',
+        isOpen: c.opening_hours?.open_now ?? null,
+        category: primaryType?.charAt(0).toUpperCase() + primaryType?.slice(1),
+        type: primaryType,
+      };
+    });
+
+    // Google already orders by relevance; return as-is
+    res.json({ places, count: places.length });
   } catch (error) {
     res.status(500).json({ error: 'Failed to search place', message: error.message });
   }
