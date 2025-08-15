@@ -36,13 +36,22 @@ A React Native/Expo maps application for discovering and managing Food & Beverag
 ---
 
 ### 🔗 Feature 3: Social Media Content Integration
-**Status: ✅ Completed**
+**Status: 🚧 In Progress (Instagram-first link → place resolution)**
 
-- [x] Create UI for adding social media content links to places
-- [x] Implement validation for Instagram, TikTok, YouTube, Twitter/X, and Facebook URLs
-- [x] Store and display linked content in place details with open/remove actions
+- [x] UI to add social media links to places; validation for Instagram, TikTok, YouTube, Twitter/X, Facebook
+- [x] Persist and list linked content per place (open/remove)
+- [ ] Merge link input into the Search modal (accepts place name or social link; outputs ranked place suggestions)
+- [ ] Backend resolver endpoint to process social links (Instagram-first), extracting caption/title and building candidate queries
+- [ ] Use user map region as `locationbias` for Google Places search
+- [ ] Rank candidates (token overlap, F&B keyword boost, area match) and return suggestions + optional auto-resolution
+- [ ] Attach link to the chosen place with platform metadata and confidence score
+- [ ] Caching and rate-limiting for resolver calls
 
-**Dependencies:** AsyncStorage
+**Dependencies:**
+- AsyncStorage (persist links)
+- Google Places API (Find Place, Details)
+- Instagram oEmbed (Facebook App token) for safe metadata
+- TikTok oEmbed (no token), YouTube Data API (optional for captions/snippets)
 
 ---
 

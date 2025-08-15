@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, FlatList } from 'react-native';
+import { Modal, View, Text, StyleSheet, TouchableOpacity, TextInput, ActivityIndicator, FlatList, ScrollView, Keyboard } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { Ionicons } from '@expo/vector-icons';
 import { apiService } from '../services/api';
 import type { Place, Region, Filters } from '../types';
@@ -20,6 +21,24 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
   const isDisabled = useMemo(() => !value.trim() || isLoading, [value, isLoading]);
   const [suggestions, setSuggestions] = useState<Place[]>([]);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const latestRequestId = useRef(0);
+  const isSocial = useMemo(() => {
+    try { const u = new URL(value.trim()); return /instagram\.com|tiktok\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|facebook\.com/.test(u.hostname); } catch { return false; }
+  }, [value]);
+  const [showDebug, setShowDebug] = useState(false);
+  const [debugInfo, setDebugInfo] = useState<
+    | null
+    | {
+        igKeywords?: string[];
+        candidates?: string[];
+        scored?: Array<{ id: string; name: string; score: number; components?: any }>;
+        meta?: any;
+      }
+  >(null);
+
+  function isSocialFromString(input: string): boolean {
+    try { const u = new URL(input.trim()); return /instagram\.com|tiktok\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|facebook\.com/.test(u.hostname); } catch { return false; }
+  }
 
   function haversineDistanceMeters(a: { latitude: number; longitude: number }, b: { latitude: number; longitude: number }) {
     const toRad = (x: number) => (x * Math.PI) / 180;
@@ -61,17 +80,53 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
     setErrorText(null);
     setIsLoading(true);
     try {
+      try { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium); } catch {}
+      Keyboard.dismiss();
+      const requestId = ++latestRequestId.current;
       const query = value.trim();
       const opts = region ? { latitude: region.latitude, longitude: region.longitude, radius: region.latitudeDelta * 111_000 } : undefined;
-      const { places } = await apiService.searchPlace(query, opts);
-      const filtered = Array.isArray(places) ? applyFilters(places as Place[]) : [];
-      if (filtered.length) {
-        onResolved(filtered[0] as Place);
-        setValue('');
-        onClose();
-        return;
+      let filtered: Place[] = [];
+      if (isSocial) {
+        const payload = { url: query, ...(opts || {}), debug: true } as any;
+        const resp = await apiService.resolveSocialLink(payload);
+        const { suggestions: suggs, meta, debug } = resp || {};
+
+        let igKeywords: string[] | undefined;
+        try {
+          const ig = await apiService.igKeywords({ url: query, limit: 12, debug: false });
+          igKeywords = Array.isArray(ig?.keywords) ? ig.keywords : undefined;
+        } catch {}
+
+        // Fallback: derive lightweight keywords from candidates if IG keywords empty
+        let fallbackKeywords: string[] | undefined;
+        if ((!igKeywords || igKeywords.length === 0) && Array.isArray(debug?.candidates) && debug.candidates.length) {
+          const stop = new Set(['an', 'ul', 'in', 'dan', 'yang', 'the', 'and', 'or']);
+          const phr = (debug.candidates as string[])
+            .map((s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim())
+            .filter((s) => s.length >= 3);
+          const dedup = [...new Set(phr)];
+          fallbackKeywords = dedup
+            .flatMap((p) => p.split(' ').length >= 2 ? [p] : [])
+            .filter((p) => !stop.has(p))
+            .slice(0, 12);
+        }
+
+        const toShow = (igKeywords && igKeywords.length ? igKeywords : fallbackKeywords);
+        if (debug || meta || (toShow && toShow.length)) setDebugInfo({ igKeywords: toShow, candidates: debug?.candidates, scored: debug?.scored, meta }); else setDebugInfo(null);
+        filtered = Array.isArray(suggs) ? applyFilters((suggs as Place[])) : [];
+      } else {
+        const { places } = await apiService.searchPlace(query, opts);
+        filtered = Array.isArray(places) ? applyFilters(places as Place[]) : [];
+        setDebugInfo(null);
       }
-      setErrorText('No results found');
+      if (requestId === latestRequestId.current) {
+        if (filtered.length) {
+          setSuggestions(filtered.slice(0, 5));
+        } else {
+          setSuggestions([]);
+          setErrorText('No results found');
+        }
+      }
     } catch (e: any) {
       setErrorText(e?.message || 'Search failed');
     } finally {
@@ -84,6 +139,7 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
     setErrorText(null);
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(async () => {
+      const requestId = ++latestRequestId.current;
       const q = text.trim();
       if (!q) {
         setSuggestions([]);
@@ -91,9 +147,19 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
       }
       try {
         const opts = region ? { latitude: region.latitude, longitude: region.longitude, radius: region.latitudeDelta * 111_000 } : undefined;
-        const { places } = await apiService.searchPlace(q, opts);
-        const filtered = Array.isArray(places) ? applyFilters(places as Place[]) : [];
-        setSuggestions(filtered.slice(0, 8));
+        let filtered: Place[] = [];
+        if (isSocialFromString(q)) {
+          const payload = { url: q, ...(opts || {}) } as any;
+          const { suggestions: suggs } = await apiService.resolveSocialLink(payload);
+          filtered = Array.isArray(suggs) ? (suggs as Place[]) : [];
+        } else {
+          const { places } = await apiService.searchPlace(q, opts);
+          // While typing, show raw top matches (don't apply filters to avoid over-restricting suggestions)
+          filtered = Array.isArray(places) ? (places as Place[]) : [];
+        }
+        if (requestId === latestRequestId.current) {
+          setSuggestions(filtered.slice(0, 5));
+        }
       } catch {
         setSuggestions([]);
       }
@@ -106,6 +172,8 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
       setValue('');
       setIsLoading(false);
       setErrorText(null);
+      setShowDebug(false);
+      setDebugInfo(null);
     }
   }, [visible]);
 
@@ -115,9 +183,16 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
         <View style={styles.sheet}>
           <View style={styles.rowBetween}>
             <Text style={styles.title}>Search Place</Text>
-            <TouchableOpacity onPress={onClose} style={styles.iconBtn} accessibilityLabel="Close">
-              <Ionicons name="close" size={22} color="#444" />
-            </TouchableOpacity>
+            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+              {isSocial && (
+                <TouchableOpacity onPress={() => setShowDebug((v) => !v)} style={styles.iconBtn} accessibilityLabel="Toggle debug">
+                  <Ionicons name={showDebug ? 'bug' : 'bug-outline'} size={20} color="#888" />
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity onPress={onClose} style={styles.iconBtn} accessibilityLabel="Close">
+                <Ionicons name="close" size={22} color="#444" />
+              </TouchableOpacity>
+            </View>
           </View>
           <View style={styles.inputRow}>
             <Ionicons name="search" size={18} color="#6B7280" />
@@ -153,6 +228,7 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
               <TouchableOpacity
                 style={styles.suggestRow}
                 onPress={() => {
+                  try { Haptics.selectionAsync(); } catch {}
                   onResolved(item);
                   setValue('');
                   setSuggestions([]);
@@ -169,8 +245,50 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
               </TouchableOpacity>
             )}
             ListEmptyComponent={null}
-            style={{ maxHeight: 280, marginTop: 8 }}
+            style={{ maxHeight: 220, marginTop: 8 }}
           />
+
+          {showDebug && isSocial && debugInfo && (
+            <ScrollView style={[styles.debugBox, { maxHeight: 300 }]} nestedScrollEnabled>
+              <Text style={styles.debugTitle}>Resolver Debug</Text>
+              {!!debugInfo?.igKeywords?.length && (
+                <View style={{ marginTop: 6, marginBottom: 8 }}>
+                  <Text style={styles.debugSubtitle}>LLM keywords:</Text>
+                  <View style={styles.keywordWrap}>
+                    {debugInfo.igKeywords!.map((k, idx) => (
+                      <View key={`${k}-${idx}`} style={styles.keywordChip}>
+                        <Text style={styles.keywordText}>{k}</Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              )}
+              {!!debugInfo?.meta?.source && (
+                <Text style={styles.debugLine}>meta.source: {String(debugInfo.meta.source)}</Text>
+              )}
+              {!!debugInfo?.meta?.title && (
+                <Text style={styles.debugLine}>meta.title: {debugInfo.meta.title}</Text>
+              )}
+              {!!debugInfo?.candidates?.length && (
+                <View style={{ marginTop: 6, marginBottom: 8 }}>
+                  <Text style={styles.debugSubtitle}>candidates:</Text>
+                  {debugInfo.candidates!.map((c, idx) => (
+                    <Text key={idx} style={styles.debugLine}>- {c}</Text>
+                  ))}
+                </View>
+              )}
+              {!!debugInfo?.scored?.length && (
+                <View style={{ marginBottom: 4 }}>
+                  <Text style={styles.debugSubtitle}>scored (pre-filter):</Text>
+                  {debugInfo.scored!.map((s, idx) => (
+                    <Text key={idx} style={styles.debugLine}>
+                      [{s.components?.query || 'q'}] {s.name} — {s.score.toFixed(3)} {s.components?.distanceMeters != null ? `• ${(s.components.distanceMeters/1000).toFixed(2)} km` : ''}
+                    </Text>
+                  ))}
+                </View>
+              )}
+            </ScrollView>
+          )}
         </View>
       </View>
     </Modal>
@@ -193,6 +311,13 @@ const styles = StyleSheet.create({
   suggestTitle: { fontSize: 14, fontWeight: '600', color: '#111827' },
   suggestSub: { fontSize: 12, color: '#6B7280' },
   rating: { fontSize: 12, color: '#6B7280' },
+  debugBox: { marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#F3F4F6' },
+  debugTitle: { fontWeight: '700', color: '#111827' },
+  debugSubtitle: { marginTop: 4, fontWeight: '600', color: '#374151' },
+  debugLine: { color: '#374151', fontSize: 12, marginTop: 2 },
+  keywordWrap: { flexDirection: 'row', flexWrap: 'wrap', marginTop: 4 },
+  keywordChip: { backgroundColor: '#E5E7EB', borderRadius: 999, paddingHorizontal: 8, paddingVertical: 4, marginRight: 6, marginTop: 6 },
+  keywordText: { fontSize: 12, color: '#111827' },
 });
 
 

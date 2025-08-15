@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const BASE_URL = 'http://192.168.18.42:3000';
+const BASE_URL = 'http://10.1.1.71:3000';
 
 const api = axios.create({ baseURL: BASE_URL, timeout: 10000, headers: { 'Content-Type': 'application/json' } });
 
@@ -30,6 +30,12 @@ export const apiService = {
   },
   getFavorites: async (): Promise<any> => {
     try { const response = await api.get('/api/favorites'); return response.data; } catch (error: any) { throw new Error(`Failed to get favorites: ${error.message}`); }
+  },
+  resolveSocialLink: async (payload: { url: string; latitude?: number; longitude?: number; radius?: number }): Promise<any> => {
+    try { const response = await api.post('/api/social/resolve', payload); return response.data; } catch (error: any) { throw new Error(`Failed to resolve social link: ${error.message}`); }
+  },
+  igKeywords: async (payload: { url: string; limit?: number; debug?: boolean }): Promise<{ keywords: string[]; meta?: any; debug?: any }> => {
+    try { const response = await api.post('/api/social/ig/keywords', payload); return response.data; } catch (error: any) { throw new Error(`Failed to extract IG keywords: ${error.message}`); }
   },
 };
 
