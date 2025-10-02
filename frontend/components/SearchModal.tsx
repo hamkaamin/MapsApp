@@ -31,6 +31,8 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
     | {
         igKeywords?: string[];
         candidates?: string[];
+        geminiCandidates?: string[];
+        openaiCandidates?: string[];
         scored?: Array<{ id: string; name: string; score: number; components?: any }>;
         meta?: any;
       }
@@ -49,6 +51,24 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
     const lat2 = toRad(b.latitude);
     const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
     return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  function sanitizeDebugText(input?: string): string {
+    if (!input) return '';
+    let out = String(input);
+    // strip common HTML entities (including odd hex forms like &x2705;)
+    out = out.replace(/&[#a-zA-Z0-9x]+;/g, ' ');
+    // drop lines that contain only 1-2 letter tokens/bullets
+    const lines = out.split(/[\r\n]+/).map((l) => l.trim());
+    const filtered = lines.filter((l) => {
+      const tokens = l.split(/\s+/).filter(Boolean);
+      const hasMeaningful = tokens.some((t) => t.length >= 3);
+      return hasMeaningful;
+    });
+    out = filtered.join(' ');
+    out = out.replace(/\s+/g, ' ').trim();
+    if (out.length > 280) out = `${out.slice(0, 280)}…`;
+    return out;
   }
 
   function applyFilters(input: Place[]): Place[] {
@@ -112,7 +132,7 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
         }
 
         const toShow = (igKeywords && igKeywords.length ? igKeywords : fallbackKeywords);
-        if (debug || meta || (toShow && toShow.length)) setDebugInfo({ igKeywords: toShow, candidates: debug?.candidates, scored: debug?.scored, meta }); else setDebugInfo(null);
+        if (debug || meta || (toShow && toShow.length)) setDebugInfo({ igKeywords: toShow, candidates: debug?.candidates, geminiCandidates: debug?.geminiCandidates, openaiCandidates: debug?.openaiCandidates, scored: debug?.scored, meta }); else setDebugInfo(null);
         filtered = Array.isArray(suggs) ? applyFilters((suggs as Place[])) : [];
       } else {
         const { places } = await apiService.searchPlace(query, opts);
@@ -255,7 +275,7 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
                 <View style={{ marginTop: 6, marginBottom: 8 }}>
                   <Text style={styles.debugSubtitle}>LLM keywords:</Text>
                   <View style={styles.keywordWrap}>
-                    {debugInfo.igKeywords!.map((k, idx) => (
+                    {debugInfo.igKeywords!.filter((k) => (k?.length || 0) >= 3).map((k, idx) => (
                       <View key={`${k}-${idx}`} style={styles.keywordChip}>
                         <Text style={styles.keywordText}>{k}</Text>
                       </View>
@@ -267,11 +287,27 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
                 <Text style={styles.debugLine}>meta.source: {String(debugInfo.meta.source)}</Text>
               )}
               {!!debugInfo?.meta?.title && (
-                <Text style={styles.debugLine}>meta.title: {debugInfo.meta.title}</Text>
+                <Text style={styles.debugLine}>meta.preview: {sanitizeDebugText(debugInfo.meta.title)}</Text>
+              )}
+              {!!debugInfo?.geminiCandidates?.length && (
+                <View style={{ marginTop: 6, marginBottom: 8 }}>
+                  <Text style={styles.debugSubtitle}>Gemini Candidates:</Text>
+                  {debugInfo.geminiCandidates!.map((c, idx) => (
+                    <Text key={`gemini-${idx}`} style={styles.debugLine}>- {c}</Text>
+                  ))}
+                </View>
+              )}
+              {!!debugInfo?.openaiCandidates?.length && (
+                <View style={{ marginTop: 6, marginBottom: 8 }}>
+                  <Text style={styles.debugSubtitle}>OpenAI Candidates:</Text>
+                  {debugInfo.openaiCandidates!.map((c, idx) => (
+                    <Text key={`openai-${idx}`} style={styles.debugLine}>- {c}</Text>
+                  ))}
+                </View>
               )}
               {!!debugInfo?.candidates?.length && (
                 <View style={{ marginTop: 6, marginBottom: 8 }}>
-                  <Text style={styles.debugSubtitle}>candidates:</Text>
+                  <Text style={styles.debugSubtitle}>Merged Candidates:</Text>
                   {debugInfo.candidates!.map((c, idx) => (
                     <Text key={idx} style={styles.debugLine}>- {c}</Text>
                   ))}
@@ -279,7 +315,7 @@ export default function SearchModal({ visible, onClose, onResolved, region, filt
               )}
               {!!debugInfo?.scored?.length && (
                 <View style={{ marginBottom: 4 }}>
-                  <Text style={styles.debugSubtitle}>scored (pre-filter):</Text>
+                  <Text style={styles.debugSubtitle}>Scored (pre-filter):</Text>
                   {debugInfo.scored!.map((s, idx) => (
                     <Text key={idx} style={styles.debugLine}>
                       [{s.components?.query || 'q'}] {s.name} — {s.score.toFixed(3)} {s.components?.distanceMeters != null ? `• ${(s.components.distanceMeters/1000).toFixed(2)} km` : ''}

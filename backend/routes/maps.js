@@ -116,50 +116,6 @@ async function getSocialMetadata(url) {
   return await fetchOpenGraph(url);
 }
 
-// Optional LLM-assisted candidate extraction using OpenAI
-async function getLLMCandidates(text, hint) {
-  try {
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey || !text || String(text).trim().length < 3) return [];
-    const model = process.env.LLM_MODEL || 'gpt-4o-mini';
-
-    const system = 'Extract up to 5 concise Google Places search queries from a social caption about food & beverage. Prefer venue names and multi-word phrases; include branch/neighborhood/city if present. Do NOT return 1-2 letter fragments or country/language codes. Output strict JSON only: {"queries": string[]}';
-    const user = [
-      hint && hint.latitude && hint.longitude ? `Location hint: ${hint.latitude},${hint.longitude} radius ${hint.radius || 5000}m` : null,
-      'Text:',
-      decodeHtmlEntities(String(text).slice(0, 8000)),
-    ].filter(Boolean).join('\n');
-
-    const { data } = await axios.post('https://api.openai.com/v1/chat/completions', {
-      model,
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: user },
-      ],
-      response_format: { type: 'json_object' },
-      max_tokens: 300,
-    }, {
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      timeout: 12000,
-    });
-
-    const content = data?.choices?.[0]?.message?.content?.trim();
-    if (!content) return [];
-    let parsed = {};
-    try { parsed = JSON.parse(content); } catch { return []; }
-    const queries = Array.isArray(parsed?.queries) ? parsed.queries : [];
-    return [...new Set(queries
-      .map((q) => String(q).trim())
-      .filter((q) => q.length >= 3)
-      .filter((q) => /[a-zA-Z]/.test(q))
-      .filter((q) => q.split(/\s+/).length >= 2 || q.length >= 4)
-    )].slice(0, 5);
-  } catch {
-    return [];
-  }
-}
-
 // Decode basic HTML entities and hex/decimal entities commonly found in OG captions
 function decodeHtmlEntities(input = '') {
   if (!input) return '';
@@ -270,33 +226,152 @@ Return strict JSON only: {"keywords": string[]}`;
   }
 }
 
+// Optional LLM-assisted candidate extraction using OpenAI
+async function getOpenAICandidates(text, hint, debugLog = false) {
+  try {
+    const apiKey = process.env.OPENAI_API_KEY;
+    if (!apiKey || !text || String(text).trim().length < 3) {
+      if (debugLog && !apiKey) console.log('[OpenAI] Missing OPENAI_API_KEY, skipping.');
+      return [];
+    }
+    const model = process.env.LLM_MODEL || 'gpt-4o-mini';
+
+    const system = 'Analyze this social media caption. Identify the primary business or venue being discussed. Return a list of up to 3 concise search queries for Google Maps to find this single place. Prioritize the most likely name. Output strict JSON: {"queries": string[]}';
+    const user = [
+      hint && hint.latitude && hint.longitude ? `Location hint: ${hint.latitude},${hint.longitude} radius ${hint.radius || 5000}m` : null,
+      'Text:',
+      String(text).slice(0, 8000),
+    ].filter(Boolean).join('\n');
+
+    const { data } = await axios.post('https://api.openai.com/v1/chat/completions', {
+      model,
+      temperature: 0.2,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: user },
+      ],
+      response_format: { type: 'json_object' },
+      max_tokens: 300,
+    }, {
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      timeout: 12000,
+    });
+
+    if (debugLog) {
+      try {
+        console.log('[OpenAI] raw response (truncated):', JSON.stringify(data, null, 2).slice(0, 4000));
+      } catch {}
+    }
+
+    const content = data?.choices?.[0]?.message?.content?.trim();
+    if (!content) return [];
+    let parsed = {};
+    try { parsed = JSON.parse(content); } catch { return []; }
+    const queries = Array.isArray(parsed?.queries) ? parsed.queries : [];
+    return queries
+      .map((q) => String(q).trim())
+      .filter((q) => q.length > 0)
+      .slice(0, 3);
+  } catch (err) {
+    if (debugLog) {
+      console.log('[OpenAI] error:', err?.message);
+      if (err?.response?.data) console.log('[OpenAI] error response:', JSON.stringify(err.response.data, null, 2));
+    }
+    return [];
+  }
+}
+
+// LLM-assisted candidate extraction using Google Gemini
+// Tries a list of candidate models and falls back until one works
+// Returns: { queries: string[], model?: string }
+async function getGeminiCandidates(text, hint, debugLog = false) {
+  try {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || !text || String(text).trim().length < 3) {
+      if (debugLog && !apiKey) console.log('[Gemini] Missing GEMINI_API_KEY, skipping.');
+      return { queries: [] };
+    }
+    const preferred = (process.env.GEMINI_MODEL || '').trim();
+    const modelCandidates = [
+      preferred,
+    ].filter(Boolean);
+
+    const system = 'Analyze this social media caption. Identify the primary business or venue being discussed. Return a list of up to 3 concise search queries for Google Maps to find this single place. Prioritize the most likely name. Output strict JSON: {"queries": string[]}';
+    const user = [
+      hint && hint.latitude && hint.longitude ? `Location hint: ${hint.latitude},${hint.longitude} radius ${hint.radius || 5000}m` : null,
+      'Text:',
+      String(text).slice(0, 8000),
+    ].filter(Boolean).join('\n');
+
+    for (const model of modelCandidates) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+        const payload = {
+          contents: [{ parts: [{ text: `${system}\n\n${user}` }] }],
+          generationConfig: { responseMimeType: 'application/json' },
+        };
+
+        const { data } = await axios.post(url, payload, { headers: { 'Content-Type': 'application/json' }, timeout: 12000 });
+
+        if (debugLog) {
+          try {
+            console.log(`[Gemini] using model: ${model}`);
+            console.log('[Gemini] raw response (truncated):', JSON.stringify(data, null, 2).slice(0, 4000));
+          } catch {}
+        }
+
+        const content = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (!content) continue;
+        let parsed = {};
+        try { parsed = JSON.parse(content); } catch { continue; }
+        const queries = Array.isArray(parsed?.queries) ? parsed.queries : [];
+        const cleaned = queries
+          .map((q) => String(q).trim())
+          .filter((q) => q.length > 0)
+          .slice(0, 3);
+        if (cleaned.length) return { queries: cleaned, model };
+      } catch (err) {
+        if (debugLog) {
+          const status = err?.response?.status;
+          const code = err?.code || status;
+          console.log(`[Gemini] model ${model} failed (${code}):`, err?.message);
+          if (err?.response?.data) console.log('[Gemini] error response:', JSON.stringify(err.response.data, null, 2));
+        }
+        // try next model
+        continue;
+      }
+    }
+    return { queries: [] };
+  } catch (err) {
+    if (debugLog) {
+      console.log('[Gemini] unexpected error:', err?.message);
+      if (err?.response?.data) console.log('[Gemini] error response:', JSON.stringify(err.response.data, null, 2));
+    }
+    return { queries: [] };
+  }
+}
+
 function buildCandidates(text) {
   if (!text) return [];
-  const cleaned = decodeHtmlEntities(text)
+  const cleaned = text
     .replace(/https?:\/\/\S+/g, ' ')
     .replace(/[#@]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
   const candidates = new Set();
+  // Direct cleaned string
+  if (cleaned.length > 0) candidates.add(cleaned);
   // Phrases after "at" / "in"
   const atMatch = cleaned.match(/\b(?:at|in|di)\s+([\p{L}\p{N}\s\-,'&\.]{3,})/iu);
   if (atMatch && atMatch[1]) candidates.add(atMatch[1].trim());
   // Take top 3-5 capitalized phrases
   const capPhrases = cleaned.match(/([A-Z][\p{L}\p{N}'&\.]+(?:\s+[A-Z][\p{L}\p{N}'&\.]+){0,3})/g);
-  if (capPhrases) capPhrases.slice(0, 5).forEach((p) => {
-    const phrase = String(p).trim();
-    const tokenCount = phrase.split(/\s+/).length;
-    if (tokenCount >= 2 || phrase.replace(/\s+/g, '').length >= 3) candidates.add(phrase);
-  });
+  if (capPhrases) capPhrases.slice(0, 5).forEach((p) => candidates.add(p));
   // Hashtags as additional hints
   const tags = text.match(/#([\p{L}\p{N}_]{2,})/gu);
   if (tags) tags.slice(0, 5).forEach((t) => candidates.add(t.replace('#', ' ')));
-  // Final sanitize: drop 1-2 letter tokens
-  const finalList = [...candidates]
-    .map((c) => String(c).trim())
-    .filter((c) => c.length >= 3);
-  return finalList.slice(0, 5);
+  return [...candidates].slice(0, 5);
 }
 
 async function googleFindPlace(query, { latitude, longitude, radius }, apiKey) {
@@ -355,12 +430,23 @@ router.post('/social/resolve', async (req, res) => {
     const meta = (await getSocialMetadata(url)) || {};
     const textSignals = [meta.title, meta.description, meta.author].filter(Boolean).join(' ');
     const bias = { latitude, longitude, radius };
+    if (debug) {
+      try {
+        console.log('--- /api/social/resolve debug ---');
+        console.log('url:', url);
+        console.log('raw meta:', JSON.stringify(meta, null, 2));
+        console.log('textSignals:', textSignals);
+      } catch {}
+    }
     // LLM-assisted extraction (if configured), merged with heuristic candidates
-    const [llmCandidates, heuristicCandidates] = await Promise.all([
-      getLLMCandidates(textSignals, bias),
+    const [geminiOut, openaiCandidates, heuristicCandidates] = await Promise.all([
+      getGeminiCandidates(textSignals, bias, Boolean(debug)),
+      getOpenAICandidates(textSignals, bias, Boolean(debug)),
       Promise.resolve(buildCandidates(textSignals)),
     ]);
-    const candidates = [...new Set([...(llmCandidates || []), ...(heuristicCandidates || [])])].slice(0, 8);
+    const geminiCandidates = Array.isArray(geminiOut?.queries) ? geminiOut.queries : [];
+    const geminiModel = geminiOut?.model;
+    const candidates = [...new Set([...(geminiCandidates || []), ...(openaiCandidates || []), ...(heuristicCandidates || [])])].slice(0, 8);
 
     const allResults = [];
 
@@ -410,7 +496,13 @@ router.post('/social/resolve', async (req, res) => {
     const resolved = suggestions[0];
     const response = { suggestions, resolved, meta: { title: meta.title, author: meta.author, source: meta.source } };
     if (debug) {
-      response.debug = { candidates, llmCandidates, scored: ranked.map((r) => ({ id: r.place.id, name: r.place.name, score: r.score, components: r.components })) };
+      response.debug = {
+        candidates,
+        geminiCandidates,
+        geminiModel,
+        openaiCandidates,
+        scored: ranked.map((r) => ({ id: r.place.id, name: r.place.name, score: r.score, components: r.components })),
+      };
     }
     return res.json(response);
   } catch (error) {
